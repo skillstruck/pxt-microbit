@@ -689,6 +689,17 @@ function setupCustomConflictDetection() {
 const EOPT_AUTO_INDENT_FALLBACK = 9;
 const EOPT_FORMAT_ON_PASTE_FALLBACK = 44;
 
+// Skill Struck (sc-42832): Word (and many web pages) turn spaces into
+// non-breaking or other Unicode spaces that look identical. pxt's image-literal
+// parser (pxtcompiler/emitter/emitter.ts) accepts only " ", "\t" and "\r"
+// between pixels, so a pasted `basic.show_leds("""...""")` / `basic.showLeds`
+// block fails with error 9206 ("Only 0 . _ (off) and 1 # * (on) are allowed in
+// image literals") even though it looks right. After a Python or JavaScript
+// paste we replace these characters with a plain space, one for one, inside the
+// pasted range only. Quotes and dashes are left alone.
+const UNICODE_SPACE_PATTERN = "[\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]";
+const SPACE_NORMALIZED_LANGUAGES = ["python", "typescript", "javascript"];
+
 function setupPythonPasteIndentFix(projectView: pxt.editor.IProjectView) {
     const win = window as any;
     if (win._ssPastePatchInstalled) return;
@@ -829,6 +840,22 @@ function setupPythonPasteIndentFix(projectView: pxt.editor.IProjectView) {
             pxt.debug("paste-fix alignPastedStrings failed: " + e);
         }
     };
+    // sc-42832: swap Unicode spaces in the pasted range for plain spaces (see
+    // UNICODE_SPACE_PATTERN). Runs before alignPastedStrings, whose indent
+    // handling only recognises " " and "\t". Each match is one character, so the
+    // paste range is still valid afterwards.
+    const normalizePastedSpaces = (ed: any, range: any) => {
+        try {
+            if (SPACE_NORMALIZED_LANGUAGES.indexOf(languageOf(ed)) < 0) return;
+            const model = typeof ed.getModel === "function" ? ed.getModel() : null;
+            if (!model || !range || typeof model.findMatches !== "function") return;
+            const matches = model.findMatches(UNICODE_SPACE_PATTERN, range, true, false, null, false);
+            if (!matches || !matches.length) return;
+            ed.executeEdits("ss-paste-spaces", matches.map((m: any) => ({ range: m.range, text: " " })));
+        } catch (e) {
+            pxt.debug("paste-fix normalizePastedSpaces failed: " + e);
+        }
+    };
     const hookEditor = (ed: any) => {
         try {
             if (!isMonacoEditor(ed) || ed._ssPasteHooked) return;
@@ -845,7 +872,11 @@ function setupPythonPasteIndentFix(projectView: pxt.editor.IProjectView) {
             if (typeof ed.onDidChangeModelLanguage === "function") ed.onDidChangeModelLanguage(() => enforce(ed));
             ed.onDidChangeConfiguration(() => enforce(ed)); // re-enforce on any option reset
             if (typeof ed.onDidPaste === "function") {
-                ed.onDidPaste((e: any) => alignPastedStrings(ed, e && (e.range || e)));
+                ed.onDidPaste((e: any) => {
+                    const range = e && (e.range || e);
+                    normalizePastedSpaces(ed, range);
+                    alignPastedStrings(ed, range);
+                });
             }
         } catch (e) {
             pxt.debug("paste-fix hookEditor failed: " + e);
