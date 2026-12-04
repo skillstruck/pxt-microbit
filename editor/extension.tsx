@@ -52,6 +52,7 @@ pxt.editor.initExtensionsAsync = function (opts: pxt.editor.ExtensionOptions): P
     setupGitHubDownloadPackageGuard();
     setupCustomConflictDetection();
     setupPythonPasteIndentFix(opts.projectView);
+    setupMonacoToolboxToggle(opts.projectView);
     // Fire-and-forget; we don't want to block extension init on cache cleanup.
     purgePoisonedScriptCacheAsync().catch(e => pxt.debug("purgePoisonedScriptCacheAsync failed: " + e));
     purgePoisonedHexCacheAsync().catch(e => pxt.debug("purgePoisonedHexCacheAsync failed: " + e));
@@ -914,6 +915,58 @@ function setupPythonPasteIndentFix(projectView: pxt.editor.IProjectView) {
         setTimeout(trySubscribe, 250);
     };
     trySubscribe();
+}
+
+// Skill Struck: pxt-core has no user control to hide the Python/JavaScript toolbox.
+const MONACO_TOOLBOX_COLLAPSED = "ss-monaco-toolbox-collapsed";
+
+function setupMonacoToolboxToggle(projectView: pxt.editor.IProjectView) {
+    const win = window as any;
+    if (win._ssMonacoToolboxToggleInstalled) return;
+    win._ssMonacoToolboxToggleInstalled = true;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ss-monaco-toolbox-toggle";
+    const icon = document.createElement("i");
+    button.appendChild(icon);
+
+    const render = (collapsed: boolean) => {
+        const label = collapsed ? lf("Show toolbox") : lf("Hide toolbox");
+        icon.className = `icon angle double ${collapsed ? "right" : "left"}`;
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-expanded", String(!collapsed));
+    };
+
+    const setCollapsed = (collapsed: boolean) => {
+        document.body.classList.toggle(MONACO_TOOLBOX_COLLAPSED, collapsed);
+        render(collapsed);
+        try { localStorage.setItem(MONACO_TOOLBOX_COLLAPSED, collapsed ? "1" : ""); } catch (e) { }
+        // pxt lays out Monaco from the toolbox's offsetWidth on window resize.
+        window.dispatchEvent(new Event("resize"));
+    };
+
+    button.addEventListener("click", () => {
+        const collapsed = !document.body.classList.contains(MONACO_TOOLBOX_COLLAPSED);
+        const pv = projectView as any;
+        if (collapsed && pv && typeof pv.closeFlyout === "function") {
+            try { pv.closeFlyout(); } catch (e) { }
+        }
+        setCollapsed(collapsed);
+    });
+
+    let stored = false;
+    try { stored = localStorage.getItem(MONACO_TOOLBOX_COLLAPSED) === "1"; } catch (e) { }
+    setCollapsed(stored);
+
+    // #monacoEditorInner only exists once Monaco has rendered, and is recreated if it remounts.
+    const mount = () => {
+        const inner = document.getElementById("monacoEditorInner");
+        if (inner && button.parentElement !== inner) inner.appendChild(button);
+    };
+    new MutationObserver(mount).observe(document.body, { childList: true, subtree: true });
+    mount();
 }
 
 // Skill Struck: scan IndexedDB on init and delete script-cache entries
